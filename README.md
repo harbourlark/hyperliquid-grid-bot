@@ -1,5 +1,7 @@
 # hyperliquid-grid-bot
 
+![hyperliquid-grid-bot demo: live ETH grid plan and dry-run simulation](https://raw.githubusercontent.com/harbourlark/hyperliquid-grid-bot/main/assets/demo.gif)
+
 A TypeScript grid trading bot for Hyperliquid perpetuals, powered by [`@siebly/hyperliquid-api`](https://www.npmjs.com/package/@siebly/hyperliquid-api), the leading community maintained open-source SDK for Hyperliquid.
 
 It builds arithmetic or geometric grids across a price range, places post-only buy orders below the mid price and sell orders above it, and pairs each fill with a counter order one grid level away. A dry-run mode simulates the same fill and counter order logic against the live trade stream, so you can watch a grid work before any order is sent.
