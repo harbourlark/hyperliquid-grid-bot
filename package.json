@@ -1,6 +1,6 @@
 {
   "name": "hyperliquid-grid-bot",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "TypeScript grid trading bot for Hyperliquid perpetuals: arithmetic and geometric grids, live WebSocket fill handling and dry-run simulation, built with @siebly/hyperliquid-api.",
   "type": "module",
   "bin": {

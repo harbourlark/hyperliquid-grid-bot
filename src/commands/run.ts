@@ -1,6 +1,7 @@
 import type { RestClient, UserFill } from '@siebly/hyperliquid-api';
 import type { GridOptions } from '../args.js';
 import { counterOrder, type GridOrder } from '../grid.js';
+import { checkStop, fitsCap, hasStopBounds, totalNotionalUsd, type StopTrigger } from '../risk.js';
 import {
   createRestClient,
   createWebsocketClient,
@@ -10,7 +11,7 @@ import {
 } from '../hyperliquid.js';
 import { describeOutcome, readOrderOutcomes, toOrderWire } from '../orders.js';
 import { formatPriceDisplay, formatTime, formatUsd } from '../table.js';
-import { prepareGrid, renderPlan, type PreparedGrid } from './plan.js';
+import { loadBookPreview, prepareGrid, renderBookPreview, renderPlan, type PreparedGrid } from './plan.js';
 
 interface RestingOrder extends GridOrder {
   oid?: number;
@@ -38,6 +39,7 @@ class GridEngine {
     private readonly grid: PreparedGrid,
     private readonly live: boolean,
     private readonly client: RestClient,
+    private readonly maxNotionalUsd?: number,
   ) {}
 
   /** Serialises fill handling so counter orders are processed one at a time. */
@@ -94,6 +96,12 @@ class GridEngine {
   async placeCounter(order: GridOrder): Promise<void> {
     if (this.resting.has(key(order))) {
       console.log(`  Counter ${order.side} at level ${order.level} is already resting, skipping.`);
+      return;
+    }
+    if (!fitsCap([...this.resting.values()], order, this.maxNotionalUsd)) {
+      console.log(
+        `  Counter ${order.side} at level ${order.level} skipped: resting grid notional ${formatUsd(totalNotionalUsd([...this.resting.values()]))} USD is at the --max-notional-usd ${this.maxNotionalUsd} cap.`,
+      );
       return;
     }
     if (!this.live) {
@@ -183,10 +191,14 @@ export async function runGrid(options: GridOptions): Promise<void> {
   }
   const grid = await prepareGrid(options, options.live);
   console.log(renderPlan(options, grid));
-  console.log(`\nMode: ${options.live ? 'LIVE' : 'dry-run'}\n`);
 
   const client = createRestClient(options.testnet, options.live);
-  const engine = new GridEngine(grid, options.live, client);
+  console.log(`\nMode: ${options.live ? 'LIVE' : 'dry-run'}\n`);
+  if (options.book) {
+    const preview = await loadBookPreview(options, grid);
+    console.log(`\n${renderBookPreview(grid, preview, networkName(options.testnet))}`);
+  }
+  const engine = new GridEngine(grid, options.live, client, options.maxNotionalUsd);
   const ws = createWebsocketClient(options.testnet);
 
   let account: string | undefined;
@@ -203,6 +215,7 @@ export async function runGrid(options: GridOptions): Promise<void> {
   }
 
   let stopping = false;
+  let stopTrigger: StopTrigger | undefined;
   let resolveDone: () => void = () => {};
   const done = new Promise<void>((resolve) => {
     resolveDone = resolve;
@@ -222,9 +235,24 @@ export async function runGrid(options: GridOptions): Promise<void> {
 
   const seenFills = new Set<string>();
   ws.on('message', (event) => {
-    if (!options.live && event.channel === 'trades') {
+    if (event.channel === 'trades') {
       for (const trade of event.data) {
-        if (trade.coin === grid.coin) {
+        if (trade.coin !== grid.coin || stopping) {
+          continue;
+        }
+        const trigger = checkStop(trade.px, {
+          ...(options.stopBelow !== undefined ? { stopBelow: options.stopBelow } : {}),
+          ...(options.stopAbove !== undefined ? { stopAbove: options.stopAbove } : {}),
+        });
+        if (trigger) {
+          stopTrigger = trigger;
+          console.log(
+            `\n[${formatTime()}] Safety stop: ${grid.coin} traded at ${formatPriceDisplay(trade.px)}, ${trigger.bound === 'below' ? 'at or below --stop-below' : 'at or above --stop-above'} ${formatPriceDisplay(trigger.threshold)}.`,
+          );
+          stop();
+          break;
+        }
+        if (!options.live) {
           engine.enqueue(() => engine.onTrade(trade.px));
         }
       }
@@ -250,6 +278,18 @@ export async function runGrid(options: GridOptions): Promise<void> {
   });
 
   try {
+    const bounds = {
+      ...(options.stopBelow !== undefined ? { stopBelow: options.stopBelow } : {}),
+      ...(options.stopAbove !== undefined ? { stopAbove: options.stopAbove } : {}),
+    };
+    if (hasStopBounds(bounds)) {
+      await ws.subscribe({ type: 'trades', coin: grid.coin });
+      const parts = [
+        options.stopBelow !== undefined ? `at or below ${formatPriceDisplay(options.stopBelow)}` : undefined,
+        options.stopAbove !== undefined ? `at or above ${formatPriceDisplay(options.stopAbove)}` : undefined,
+      ].filter((part): part is string => part !== undefined);
+      console.log(`Safety stops active: the grid stops when an ${grid.coin} trade prints ${parts.join(' or ')}.`);
+    }
     if (options.live && account) {
       await ws.subscribe({ type: 'userFills', user: account });
       console.log(`Watching fills for ${account} on ${networkName(options.testnet)}.\n`);
@@ -282,6 +322,9 @@ export async function runGrid(options: GridOptions): Promise<void> {
   }
 
   console.log(engine.summary());
+  if (stopTrigger) {
+    console.log(`Stopped by the safety stop ${stopTrigger.bound === 'below' ? 'below' : 'above'} ${formatPriceDisplay(stopTrigger.threshold)}.`);
+  }
   if (!options.live) {
     console.log('Dry-run: no orders were submitted. Add --live to place this grid.');
   }

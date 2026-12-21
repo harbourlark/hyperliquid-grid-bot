@@ -21,6 +21,13 @@ export interface GridOptions {
   duration?: number;
   cancelOnExit: boolean;
   json: boolean;
+  /** Show the live L2 order book preview with depth ahead and fee estimates. */
+  book: boolean;
+  /** Write the plan as JSON to this path. */
+  exportPath?: string;
+  stopBelow?: string;
+  stopAbove?: string;
+  maxNotionalUsd?: number;
 }
 
 export interface StatusOptions {
@@ -62,6 +69,12 @@ Grid options:
   --size <SIZE>         Order size per grid level, in coins
   --notional <USD>      USD value per grid order (minimum 10 USD per order)
   --json                Print the plan as JSON (plan only)
+  --book                Add a live L2 order book preview: spread, depth ahead of each level, post-only check and fee estimates
+  --export <PATH>       Write the plan as JSON to a file (plan only)
+  --max-notional-usd <USD>  Cap the total USD notional of resting grid orders
+  --stop-below <PRICE>  Stop the grid when a trade prints at or below this price (run only)
+  --stop-above <PRICE>  Stop the grid when a trade prints at or above this price (run only)
+  --dry-run             Simulate fills from live trades without placing orders (default for run)
 
 Run options:
   --live                Place real orders. Without it, run is a dry-run that simulates fills from live trades
@@ -134,6 +147,12 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
       coin: { type: 'string' },
       address: { type: 'string' },
       json: { type: 'boolean' },
+      book: { type: 'boolean' },
+      export: { type: 'string' },
+      'max-notional-usd': { type: 'string' },
+      'stop-below': { type: 'string' },
+      'stop-above': { type: 'string' },
+      'dry-run': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -161,6 +180,27 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     if (first === 'plan' && values.live) {
       throw new Error('plan never places orders. Use run --live to place grid orders.');
     }
+    if (first === 'plan' && values['dry-run']) {
+      throw new Error('--dry-run applies to run. Use plan to preview a grid.');
+    }
+    if (first === 'run' && values['dry-run'] && values.live) {
+      throw new Error('Use either --dry-run or --live, not both');
+    }
+    if (first === 'run' && values.export !== undefined) {
+      throw new Error('--export applies to plan. Use "hl-grid plan ... --export <PATH>".');
+    }
+    if (first === 'plan' && (values['stop-below'] !== undefined || values['stop-above'] !== undefined)) {
+      throw new Error('--stop-below and --stop-above apply to run, which watches the live trade stream.');
+    }
+    if (values.export !== undefined && values.export.trim() === '') {
+      throw new Error('--export needs a file path');
+    }
+    const stopBelow = values['stop-below'] === undefined ? undefined : positiveNumber(values['stop-below'], '--stop-below');
+    const stopAbove = values['stop-above'] === undefined ? undefined : positiveNumber(values['stop-above'], '--stop-above');
+    if (stopBelow !== undefined && stopAbove !== undefined && Number(stopBelow) >= Number(stopAbove)) {
+      throw new Error('--stop-below must be lower than --stop-above');
+    }
+    const maxNotionalUsd = values['max-notional-usd'] === undefined ? undefined : Number(positiveNumber(values['max-notional-usd'], '--max-notional-usd'));
     const duration = values.duration === undefined ? undefined : integer(values.duration, '--duration');
     if (duration !== undefined && duration <= 0) {
       throw new Error('--duration must be greater than zero');
@@ -180,6 +220,11 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
       ...(duration !== undefined ? { duration } : {}),
       cancelOnExit: values['keep-orders'] !== true,
       json: values.json === true,
+      book: values.book === true,
+      ...(values.export !== undefined ? { exportPath: values.export } : {}),
+      ...(stopBelow !== undefined ? { stopBelow } : {}),
+      ...(stopAbove !== undefined ? { stopAbove } : {}),
+      ...(maxNotionalUsd !== undefined ? { maxNotionalUsd } : {}),
     };
   }
 
