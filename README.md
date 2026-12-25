@@ -362,6 +362,7 @@ The unit tests cover grid level spacing, neutral and long order placement, count
 - [Hyperliquid API SDK documentation](https://docs.siebly.com/hyperliquid/)
 - [Siebly SDK overview](https://siebly.io/)
 - [Siebly blog](https://blog.siebly.io/)
+- Video walkthrough: [Hyperliquid Grid Bot in TypeScript: SDK Tutorial](https://youtu.be/qzyy4HSg294)
 
 ## Licence
 
